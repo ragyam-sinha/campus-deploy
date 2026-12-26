@@ -33,9 +33,9 @@ Every hackathon and semester project demo hits the same three walls:
 
 | What | URL |
 | :--- | :--- |
-| **Live Website** | https://campus-deploy-rose.vercel.app |
+| **Live Website (Vercel Production)** | https://campus-deploy-rose.vercel.app |
 | **Public Project Showcase** | https://campus-deploy-rose.vercel.app/showcase |
-| **GitHub Login Page** | https://campus-deploy-rose.vercel.app/login |
+| **Sign In (Google & GitHub)** | https://campus-deploy-rose.vercel.app/login |
 | **Self-Hosted App (via `/sites/` Proxy)** | `http://localhost:4000/sites/campus-deploy/` |
 | **Self-Hosted Showcase** | `http://localhost:4000/sites/campus-deploy/showcase` |
 | **Self-Hosted Student Portfolio** | `http://localhost:4000/sites/campus-deploy/@ragyam-sinha` |
@@ -47,7 +47,7 @@ Every hackathon and semester project demo hits the same three walls:
 
 ## What It Does
 
-- **One-Click GitHub Deployments** — Sign in with GitHub OAuth, pick a repo and branch, and deploy straight from your dashboard or on `git push` via HMAC-verified webhooks.
+- **One-Click GitHub Deployments** — Sign in with **Google OAuth 2.0** or **GitHub OAuth** (accounts link automatically by verified email, with `.edu`/`.ac.*` auto-verification), pick a repo and branch, and deploy straight from your dashboard or on `git push` via HMAC-verified webhooks.
 - **Zero-Domain URLs** — Static sites serve cleanly at `/sites/{slug}/` via Supabase Storage; full-stack backends support wildcard HTTPS with DuckDNS + Caddy (`*.yourapp.duckdns.org`).
 - **Live Build Logs** — Stream build output in real time over Server-Sent Events (SSE) with automatic secret masking.
 - **RAG "Fix My Build" Debugger** — Instead of dumping a raw 500-line error log on you, the pipeline strips noise and ANSI codes, searches curated troubleshooting guides + past fixes in `pgvector`, and returns a structured fix card with root cause, explanation, and copyable command.
@@ -111,7 +111,7 @@ campus-deploy/
 │   └── backend-worker/     # Railpack + Docker runner, auto-sleep, crash watcher
 ├── knowledge-base/         # Curated Markdown troubleshooting guides (23 sections)
 ├── infra/
-│   ├── supabase/           # SQL migrations (001_core_tables → 005_public_showcase_read)
+│   ├── supabase/           # SQL migrations (001_core_tables → 006_google_oauth)
 │   └── caddy/              # Custom Caddy Dockerfile & wildcard Caddyfile
 ├── .github/workflows/      # static-builder.yml & keep-supabase-alive.yml
 ├── render.yaml             # Render Blueprint (API + RAG service)
@@ -148,6 +148,7 @@ Run the SQL migrations in order inside your Supabase **SQL Editor**:
 3. `infra/supabase/003_storage_buckets.sql`
 4. `infra/supabase/004_enable_rls_security.sql`
 5. `infra/supabase/005_public_showcase_read.sql`
+6. `infra/supabase/006_google_oauth.sql`
 
 ### 3. Configure environment variables
 
@@ -162,9 +163,13 @@ Generate 32-byte secrets quickly with Node:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-For GitHub OAuth, register a local app at https://github.com/settings/applications/new with:
+For **GitHub OAuth**, register a local app at https://github.com/settings/applications/new with:
 - **Homepage URL:** `http://localhost:5173`
 - **Callback URL:** `http://localhost:4000/auth/github/callback`
+
+For **Google OAuth 2.0**, create a Web application client at https://console.cloud.google.com/auth/clients with:
+- **Authorized JavaScript origins:** `http://localhost:4000`, `http://localhost:5173`
+- **Authorized redirect URI:** `http://localhost:4000/auth/google/callback`
 
 ### 4. Start the services
 
