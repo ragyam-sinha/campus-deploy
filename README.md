@@ -33,9 +33,12 @@ Every hackathon and semester project demo hits the same three walls:
 
 | What | URL |
 | :--- | :--- |
-| **Production App** | https://campus-deploy-rose.vercel.app |
+| **Live Website** | https://campus-deploy-rose.vercel.app |
 | **Public Project Showcase** | https://campus-deploy-rose.vercel.app/showcase |
 | **GitHub Login Page** | https://campus-deploy-rose.vercel.app/login |
+| **Self-Hosted App (via `/sites/` Proxy)** | `http://localhost:4000/sites/campus-deploy/` |
+| **Self-Hosted Showcase** | `http://localhost:4000/sites/campus-deploy/showcase` |
+| **Self-Hosted Student Portfolio** | `http://localhost:4000/sites/campus-deploy/@ragyam-sinha` |
 | **Source Code** | https://github.com/ragyam-sinha/campus-deploy |
 | **Database & Vector Store** | https://supabase.com/dashboard/project/hwsaxavbjoegxyytuxbv |
 | **Backend Blueprint (Render)** | https://dashboard.render.com/blueprints *(select `ragyam-sinha/campus-deploy`)* |
