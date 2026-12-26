@@ -57,10 +57,7 @@ services:
       - key: GITHUB_WEBHOOK_SECRET
         generateValue: true
       - key: RAG_SERVICE_URL
-        fromService:
-          type: web
-          name: campus-deploy-rag
-          property: hostport
+        value: https://campus-deploy-rag.onrender.com
 
   # 2. RAG Intelligence Microservice (Python / FastAPI)
   - type: web
