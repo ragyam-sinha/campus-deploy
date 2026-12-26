@@ -105,31 +105,62 @@ router.get("/github/callback", async (req, res) => {
     const encryptedToken = packToken(accessToken);
     const collegeVerified = isCollegeEmail(email);
 
-    const dbRes = await query(
-      `INSERT INTO users (github_id, username, display_name, email, avatar_url, bio, github_token_enc, college_verified, auth_provider)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'github')
-       ON CONFLICT (github_id) DO UPDATE SET
-         username = EXCLUDED.username,
-         display_name = EXCLUDED.display_name,
-         email = COALESCE(EXCLUDED.email, users.email),
-         avatar_url = EXCLUDED.avatar_url,
-         bio = EXCLUDED.bio,
-         github_token_enc = EXCLUDED.github_token_enc,
-         college_verified = users.college_verified OR EXCLUDED.college_verified
-       RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
-      [
-        ghUser.id,
-        ghUser.login,
-        ghUser.name || ghUser.login,
-        email,
-        ghUser.avatar_url,
-        ghUser.bio || "",
-        encryptedToken,
-        collegeVerified
-      ]
+    // Match existing account by github_id OR username OR verified email so seeded/Google accounts merge cleanly
+    const existingRes = await query(
+      `SELECT id FROM users
+       WHERE github_id = $1
+          OR lower(username) = lower($2)
+          OR ($3::text IS NOT NULL AND lower(email) = lower($3))
+       LIMIT 1`,
+      [ghUser.id, ghUser.login, email]
     );
 
-    const user = dbRes.rows[0];
+    let user;
+    if (existingRes.rows.length > 0) {
+      const updated = await query(
+        `UPDATE users
+         SET github_id = $1,
+             username = $2,
+             display_name = $3,
+             email = COALESCE($4, email),
+             avatar_url = $5,
+             bio = COALESCE(NULLIF($6, ''), bio),
+             github_token_enc = $7,
+             college_verified = college_verified OR $8
+         WHERE id = $9
+         RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
+        [
+          ghUser.id,
+          ghUser.login,
+          ghUser.name || ghUser.login,
+          email,
+          ghUser.avatar_url,
+          ghUser.bio || "",
+          encryptedToken,
+          collegeVerified,
+          existingRes.rows[0].id
+        ]
+      );
+      user = updated.rows[0];
+    } else {
+      const inserted = await query(
+        `INSERT INTO users (github_id, username, display_name, email, avatar_url, bio, github_token_enc, college_verified, auth_provider)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'github')
+         RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
+        [
+          ghUser.id,
+          ghUser.login,
+          ghUser.name || ghUser.login,
+          email,
+          ghUser.avatar_url,
+          ghUser.bio || "",
+          encryptedToken,
+          collegeVerified
+        ]
+      );
+      user = inserted.rows[0];
+    }
+
     res.clearCookie(OAUTH_STATE_COOKIE, { path: "/auth" });
     setSessionCookie(res, signSessionToken(user));
     return res.redirect(`${env.frontendUrl}/dashboard`);
