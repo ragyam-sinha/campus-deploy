@@ -11,15 +11,46 @@ import {
 } from "../middleware/auth.js";
 
 const router = express.Router();
+const OAUTH_STATE_COOKIE = "campus_oauth_state";
+
+function setOAuthStateCookie(res, state) {
+  res.cookie(OAUTH_STATE_COOKIE, state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.isProd,
+    maxAge: 10 * 60 * 1000,
+    path: "/auth"
+  });
+}
+
+function makeUsernameFromEmail(email, googleSub) {
+  const base = String(email || "student")
+    .split("@")[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24);
+  const suffix = crypto.createHash("sha1").update(String(googleSub)).digest("hex").slice(0, 4);
+  return `${base || "student"}-${suffix}`;
+}
+
+function isCollegeEmail(email) {
+  return Boolean(email && /\.(edu|ac\.[a-z]{2,})$/i.test(email));
+}
+
+// =========================================================
+// GitHub OAuth 2.0
+// =========================================================
 
 // GET /auth/github -> Redirect student to GitHub OAuth
-router.get("/github", (req, res) => {
+router.get("/github", (_req, res) => {
   if (!env.githubClientId || !env.githubClientSecret) {
     return res.status(503).json({
       error: "GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET."
     });
   }
   const state = crypto.randomBytes(16).toString("hex");
+  setOAuthStateCookie(res, state);
   const params = new URLSearchParams({
     client_id: env.githubClientId,
     redirect_uri: env.githubCallbackUrl,
@@ -72,13 +103,11 @@ router.get("/github/callback", async (req, res) => {
     }
 
     const encryptedToken = packToken(accessToken);
-    const collegeVerified = Boolean(
-      email && /\.(edu|ac\.[a-z]{2,})$/i.test(email)
-    );
+    const collegeVerified = isCollegeEmail(email);
 
     const dbRes = await query(
-      `INSERT INTO users (github_id, username, display_name, email, avatar_url, bio, github_token_enc, college_verified)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO users (github_id, username, display_name, email, avatar_url, bio, github_token_enc, college_verified, auth_provider)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'github')
        ON CONFLICT (github_id) DO UPDATE SET
          username = EXCLUDED.username,
          display_name = EXCLUDED.display_name,
@@ -87,7 +116,7 @@ router.get("/github/callback", async (req, res) => {
          bio = EXCLUDED.bio,
          github_token_enc = EXCLUDED.github_token_enc,
          college_verified = users.college_verified OR EXCLUDED.college_verified
-       RETURNING id, github_id, username, display_name, email, avatar_url, college_verified`,
+       RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
       [
         ghUser.id,
         ghUser.login,
@@ -101,20 +130,139 @@ router.get("/github/callback", async (req, res) => {
     );
 
     const user = dbRes.rows[0];
-    const jwtToken = signSessionToken(user);
-    setSessionCookie(res, jwtToken);
+    res.clearCookie(OAUTH_STATE_COOKIE, { path: "/auth" });
+    setSessionCookie(res, signSessionToken(user));
     return res.redirect(`${env.frontendUrl}/dashboard`);
   } catch (err) {
-    console.error("[auth] callback error:", err.message);
+    console.error("[auth] github callback error:", err.message);
     return res.redirect(`${env.frontendUrl}/login?error=server_error`);
   }
 });
+
+// =========================================================
+// Google OAuth 2.0
+// =========================================================
+
+// GET /auth/google -> Redirect student to Google OAuth 2.0 consent screen
+router.get("/google", (_req, res) => {
+  if (!env.googleClientId || !env.googleClientSecret) {
+    return res.status(503).json({
+      error: "Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
+    });
+  }
+  const state = crypto.randomBytes(16).toString("hex");
+  setOAuthStateCookie(res, state);
+  const params = new URLSearchParams({
+    client_id: env.googleClientId,
+    redirect_uri: env.googleCallbackUrl,
+    response_type: "code",
+    scope: "openid email profile",
+    access_type: "online",
+    prompt: "select_account",
+    state
+  });
+  return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+// GET /auth/google/callback -> Verify state, exchange code, upsert user, set HTTP-only JWT cookie
+router.get("/google/callback", async (req, res) => {
+  const { code, state } = req.query;
+  const savedState = req.cookies?.[OAUTH_STATE_COOKIE];
+
+  if (!code) {
+    return res.redirect(`${env.frontendUrl}/login?error=missing_code`);
+  }
+  if (!state || !savedState || state !== savedState) {
+    return res.redirect(`${env.frontendUrl}/login?error=invalid_oauth_state`);
+  }
+
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code: String(code),
+        client_id: env.googleClientId,
+        client_secret: env.googleClientSecret,
+        redirect_uri: env.googleCallbackUrl,
+        grant_type: "authorization_code"
+      })
+    });
+    const tokenData = await tokenRes.json();
+    if (!tokenData.access_token) {
+      return res.redirect(`${env.frontendUrl}/login?error=google_exchange_failed`);
+    }
+
+    const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` }
+    });
+    const profile = await userInfoRes.json();
+    if (!profile?.sub) {
+      return res.redirect(`${env.frontendUrl}/login?error=google_profile_failed`);
+    }
+
+    const email = profile.email || null;
+    const collegeVerified = Boolean(profile.email_verified && isCollegeEmail(email));
+
+    // 1. Link to existing account if google_id matches or verified email matches
+    const existingRes = await query(
+      `SELECT id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider
+       FROM users
+       WHERE google_id = $1 OR ($2::text IS NOT NULL AND $3::boolean = TRUE AND lower(email) = lower($2))
+       LIMIT 1`,
+      [profile.sub, email, Boolean(profile.email_verified)]
+    );
+
+    let user;
+    if (existingRes.rows.length > 0) {
+      const updated = await query(
+        `UPDATE users
+         SET google_id = COALESCE(google_id, $1),
+             display_name = COALESCE(display_name, $2),
+             avatar_url = COALESCE(avatar_url, $3),
+             email = COALESCE(email, $4),
+             college_verified = college_verified OR $5
+         WHERE id = $6
+         RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
+        [
+          profile.sub,
+          profile.name || null,
+          profile.picture || null,
+          email,
+          collegeVerified,
+          existingRes.rows[0].id
+        ]
+      );
+      user = updated.rows[0];
+    } else {
+      const username = makeUsernameFromEmail(email, profile.sub);
+      const inserted = await query(
+        `INSERT INTO users (google_id, username, display_name, email, avatar_url, bio, college_verified, auth_provider)
+         VALUES ($1, $2, $3, $4, $5, '', $6, 'google')
+         RETURNING id, github_id, google_id, username, display_name, email, avatar_url, college_verified, auth_provider`,
+        [profile.sub, username, profile.name || username, email, profile.picture || null, collegeVerified]
+      );
+      user = inserted.rows[0];
+    }
+
+    res.clearCookie(OAUTH_STATE_COOKIE, { path: "/auth" });
+    setSessionCookie(res, signSessionToken(user));
+    return res.redirect(`${env.frontendUrl}/dashboard`);
+  } catch (err) {
+    console.error("[auth] google callback error:", err.message);
+    return res.redirect(`${env.frontendUrl}/login?error=server_error`);
+  }
+});
+
+// =========================================================
+// Session Endpoints
+// =========================================================
 
 // GET /auth/me
 router.get("/me", requireAuth, async (req, res) => {
   try {
     const result = await query(
-      `SELECT id, github_id, username, display_name, email, avatar_url, bio, college_verified, created_at
+      `SELECT id, github_id, google_id, username, display_name, email, avatar_url, bio, college_verified, auth_provider, created_at
        FROM users WHERE id = $1`,
       [req.user.id]
     );
@@ -128,7 +276,7 @@ router.get("/me", requireAuth, async (req, res) => {
 });
 
 // POST /auth/logout
-router.post("/logout", (req, res) => {
+router.post("/logout", (_req, res) => {
   clearSessionCookie(res);
   return res.json({ ok: true });
 });

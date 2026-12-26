@@ -23,6 +23,11 @@ export const env = {
   githubCallbackUrl:
     process.env.GITHUB_CALLBACK_URL ||
     `http://localhost:${process.env.PORT || 4000}/auth/github/callback`,
+  googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
+  googleCallbackUrl:
+    process.env.GOOGLE_CALLBACK_URL ||
+    `http://localhost:${process.env.PORT || 4000}/auth/google/callback`,
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || "",
   githubBuilderRepo: process.env.GITHUB_BUILDER_REPO || "",
   githubBuilderPat: process.env.GITHUB_BUILDER_PAT || "",
@@ -44,6 +49,7 @@ export function getConfigStatus() {
     supabaseRest: Boolean(env.supabaseUrl && env.supabasePublishableKey),
     supabaseStorage: Boolean(env.supabaseUrl && env.supabaseServiceKey),
     githubOAuth: Boolean(env.githubClientId && env.githubClientSecret),
+    googleOAuth: Boolean(env.googleClientId && env.googleClientSecret),
     githubBuilder: Boolean(env.githubBuilderRepo && env.githubBuilderPat),
     encryptionKeyConfigured: env.encryptionKey.length === 64,
     ragServiceUrl: env.ragServiceUrl,

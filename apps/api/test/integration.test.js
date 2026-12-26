@@ -110,9 +110,15 @@ test("POST /auth/logout clears session cookie", async () => {
   assert.match(res.headers.get("set-cookie") || "", /campus_session=/);
 });
 
-test("GET /auth/github returns 503 when OAuth keys are unset", async () => {
-  const res = await fetch(`${BASE_URL}/auth/github`, { redirect: "manual" });
-  assert.equal(res.status, 503);
+test("GET /auth/github and GET /auth/google return 503 when OAuth keys are unset", async () => {
+  const gh = await fetch(`${BASE_URL}/auth/github`, { redirect: "manual" });
+  assert.equal(gh.status, 503);
+
+  const google = await fetch(`${BASE_URL}/auth/google`, { redirect: "manual" });
+  assert.equal(google.status, 503);
+
+  const health = await fetch(`${BASE_URL}/health`).then((r) => r.json());
+  assert.equal(health.config.googleOAuth, false);
 });
 
 test("POST /api/projects validates payload with Zod before hitting DB", async () => {

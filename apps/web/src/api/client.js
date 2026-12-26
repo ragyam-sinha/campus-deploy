@@ -13,7 +13,8 @@ export const api = axios.create({
 export const authApi = {
   me: () => api.get("/auth/me").then((r) => r.data.user),
   logout: () => api.post("/auth/logout").then((r) => r.data),
-  loginUrl: `${API_BASE}/auth/github`
+  loginUrl: `${API_BASE}/auth/github`,
+  googleLoginUrl: `${API_BASE}/auth/google`
 };
 
 export const systemApi = {

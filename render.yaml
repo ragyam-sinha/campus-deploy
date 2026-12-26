@@ -38,6 +38,12 @@ services:
         sync: false
       - key: GITHUB_CALLBACK_URL
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_CALLBACK_URL
+        sync: false
       - key: GITHUB_BUILDER_REPO
         value: ragyam-sinha/campus-deploy
       - key: GITHUB_BUILDER_PAT
