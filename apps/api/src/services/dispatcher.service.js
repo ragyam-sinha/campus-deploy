@@ -28,6 +28,20 @@ export async function dispatchBuild({ project, deployment, envVars = {} }) {
   }
 
   // Static build path: trigger GitHub Actions repository_dispatch
+  // Note: GitHub caps client_payload at 10 top-level properties max!
+  const staticPayload = {
+    project_id: payload.project_id,
+    deployment_id: payload.deployment_id,
+    slug: payload.slug,
+    repo_full_name: payload.repo_full_name,
+    branch: payload.branch,
+    root_dir: payload.root_dir,
+    framework: payload.framework,
+    install_cmd: payload.install_cmd,
+    build_cmd: payload.build_cmd,
+    output_dir: payload.output_dir
+  };
+
   if (env.githubBuilderRepo && env.githubBuilderPat) {
     const url = `https://api.github.com/repos/${env.githubBuilderRepo}/dispatches`;
     const res = await fetch(url, {
@@ -40,7 +54,7 @@ export async function dispatchBuild({ project, deployment, envVars = {} }) {
       },
       body: JSON.stringify({
         event_type: "deploy_static",
-        client_payload: payload
+        client_payload: staticPayload
       })
     });
 
