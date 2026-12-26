@@ -1,0 +1,22 @@
+# Wildcard HTTPS reverse proxy for CampusDeploy AI
+# Requires environment variables:
+#   DUCKDNS_SUBDOMAIN (e.g. campusdeploy)
+#   DUCKDNS_TOKEN     (your free DuckDNS token)
+#   API_UPSTREAM      (e.g. http://host.docker.internal:4000)
+
+{
+    admin 0.0.0.0:2019
+}
+
+*.{$DUCKDNS_SUBDOMAIN}.duckdns.org {
+    tls {
+        dns duckdns {$DUCKDNS_TOKEN}
+    }
+
+    # Dynamic route updates are pushed to Caddy Admin API (:2019) by backend-worker.
+    # Default fallback routes through the Control Plane API / static proxy.
+    reverse_proxy {$API_UPSTREAM:http://host.docker.internal:4000} {
+        header_up X-Forwarded-Slug {labels.3}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

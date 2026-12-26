@@ -1,0 +1,182 @@
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import cookieParser from "cookie-parser";
+import { env, getConfigStatus } from "./config/env.js";
+import { checkDbHealth, pool, query, supabasePublic } from "./config/db.js";
+import { startQueue, stopQueue } from "./config/queue.js";
+import { apiLimiter } from "./middleware/rateLimit.js";
+import { handleStaticSiteProxy } from "./services/proxy.service.js";
+import { checkRagHealth, searchShowcaseWithRag } from "./services/ragClient.service.js";
+
+import authRoutes from "./routes/auth.routes.js";
+import githubRoutes from "./routes/github.routes.js";
+import projectRoutes from "./routes/project.routes.js";
+import deployRoutes from "./routes/deploy.routes.js";
+import webhookRoutes from "./routes/webhook.routes.js";
+
+const app = express();
+
+app.set("trust proxy", 1);
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" }
+  })
+);
+app.use(
+  cors({
+    origin: env.frontendUrl,
+    credentials: true
+  })
+);
+app.use(cookieParser());
+
+// Preserve raw body strictly for GitHub webhook HMAC verification
+app.use(
+  express.json({
+    limit: "5mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    }
+  })
+);
+
+// Health & config readiness
+app.get("/health", async (_req, res) => {
+  const [db, rag] = await Promise.all([checkDbHealth(), checkRagHealth()]);
+  return res.json({
+    service: "campus-deploy-api",
+    status: "ok",
+    db,
+    rag,
+    config: getConfigStatus()
+  });
+});
+
+// Zero-domain static site proxy: /sites/:slug/*
+app.get("/sites/:slug", handleStaticSiteProxy);
+app.get("/sites/:slug/*", handleStaticSiteProxy);
+
+// Public campus showcase & student portfolio routes
+app.get("/api/public/showcase", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  try {
+    if (q) {
+      const semantic = await searchShowcaseWithRag(q, 18);
+      if (semantic.rag_available !== false && Array.isArray(semantic.results)) {
+        return res.json({ mode: "semantic", results: semantic.results });
+      }
+    }
+
+    // Direct Postgres pool query when DATABASE_URL is configured
+    if (pool) {
+      const params = [];
+      let where = "WHERE p.is_public = TRUE";
+      if (q) {
+        params.push(`%${q}%`);
+        where += ` AND (p.name ILIKE $1 OR p.description ILIKE $1 OR p.framework ILIKE $1 OR array_to_string(p.tech_stack, ' ') ILIKE $1)`;
+      }
+      const result = await query(
+        `SELECT p.id, p.name, p.slug, p.description, p.framework, p.tech_stack, p.live_url, p.repo_full_name,
+                u.username AS owner_username, u.avatar_url AS owner_avatar
+         FROM projects p
+         JOIN users u ON u.id = p.user_id
+         ${where}
+         ORDER BY p.updated_at DESC
+         LIMIT 24`,
+        params
+      );
+      return res.json({ mode: q ? "keyword" : "latest", results: result.rows });
+    }
+
+    // Read-only fallback via live Supabase REST API (publishable key + RLS)
+    if (supabasePublic) {
+      let builder = supabasePublic
+        .from("projects")
+        .select("id, name, slug, description, framework, tech_stack, live_url, repo_full_name, updated_at")
+        .eq("is_public", true)
+        .order("updated_at", { ascending: false })
+        .limit(24);
+
+      if (q) {
+        const pattern = `%${q}%`;
+        builder = builder.or(
+          `name.ilike.${pattern},description.ilike.${pattern},framework.ilike.${pattern}`
+        );
+      }
+
+      const { data, error } = await builder;
+      if (error) {
+        return res.status(502).json({ error: error.message });
+      }
+      return res.json({
+        mode: q ? "supabase-keyword" : "supabase-live",
+        results: data || []
+      });
+    }
+
+    const err = new Error("DATABASE_URL is not configured. Add it to apps/api/.env.");
+    err.statusCode = 503;
+    throw err;
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.get("/api/public/users/:username", async (req, res) => {
+  try {
+    const userRes = await query(
+      `SELECT id, username, display_name, avatar_url, bio, college_verified, created_at
+       FROM users WHERE username = $1 LIMIT 1`,
+      [req.params.username]
+    );
+    if (userRes.rows.length === 0) {
+      return res.status(404).json({ error: "Student profile not found" });
+    }
+    const user = userRes.rows[0];
+    const projectsRes = await query(
+      `SELECT id, name, slug, description, framework, tech_stack, live_url, repo_full_name, updated_at
+       FROM projects WHERE user_id = $1 AND is_public = TRUE ORDER BY updated_at DESC`,
+      [user.id]
+    );
+    return res.json({ user, projects: projectsRes.rows });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+// Core API routes
+app.use("/auth", authRoutes);
+app.use("/api", apiLimiter);
+app.use("/api/github", githubRoutes);
+app.use("/api/projects", projectRoutes);
+app.use("/api", deployRoutes);
+app.use("/api", webhookRoutes);
+
+// 404 & error handler
+app.use((_req, res) => {
+  res.status(404).json({ error: "Route not found" });
+});
+
+app.use((err, _req, res, _next) => {
+  console.error("[api] unhandled error:", err);
+  res.status(err.statusCode || 500).json({ error: err.message || "Internal server error" });
+});
+
+const server = app.listen(env.port, async () => {
+  console.log(`[campus-deploy-api] listening on http://localhost:${env.port}`);
+  try {
+    await startQueue();
+  } catch (err) {
+    console.warn("[pg-boss] skipped startup:", err.message);
+  }
+});
+
+async function shutdown() {
+  await stopQueue();
+  server.close(() => process.exit(0));
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

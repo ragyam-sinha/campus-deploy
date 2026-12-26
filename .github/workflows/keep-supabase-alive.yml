@@ -1,0 +1,27 @@
+name: Keep Supabase Alive
+
+# Pings Supabase Postgres REST endpoint every 5 days to prevent free-tier auto-pause.
+# Required Repository Secrets:
+#   SUPABASE_URL
+#   SUPABASE_SERVICE_ROLE_KEY
+
+on:
+  schedule:
+    - cron: "0 9 */5 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          if [ -z "${{ secrets.SUPABASE_URL }}" ]; then
+            echo "SUPABASE_URL secret not configured yet. Skipping ping."
+            exit 0
+          fi
+          curl -sf "${{ secrets.SUPABASE_URL }}/rest/v1/projects?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+            > /dev/null
+          echo "Supabase keep-alive ping succeeded."

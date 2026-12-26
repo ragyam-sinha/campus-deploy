@@ -1,0 +1,21 @@
+{
+  "name": "campus-deploy-ai",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Free Student Hosting & Deployment Platform with RAG",
+  "scripts": {
+    "install:api": "npm --prefix apps/api install",
+    "install:web": "npm --prefix apps/web install",
+    "install:worker": "npm --prefix apps/backend-worker install",
+    "install:all": "npm run install:api && npm run install:web && npm run install:worker",
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:worker": "npm --prefix apps/backend-worker run dev",
+    "dev:rag": "cd apps/rag-service && uvicorn app.main:app --reload --port 8000",
+    "build:web": "npm --prefix apps/web run build",
+    "test:api": "npm --prefix apps/api test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,205 @@
+name: Static Site Builder
+
+# Triggered via GitHub repository_dispatch from apps/api (dispatcher.service.js)
+# Required Repository Secrets:
+#   SUPABASE_URL
+#   SUPABASE_SERVICE_ROLE_KEY
+#   CALLBACK_URL               (e.g. https://yourapp-api.onrender.com/api/internal/build-callback)
+#   INTERNAL_WEBHOOK_SECRET
+#   API_INTERNAL_ENV_URL       (optional endpoint to fetch short-lived build env vars)
+
+on:
+  repository_dispatch:
+    types: [deploy_static]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Parse dispatch payload
+        id: payload
+        run: |
+          echo "project_id=${{ github.event.client_payload.project_id }}" >> "$GITHUB_OUTPUT"
+          echo "deployment_id=${{ github.event.client_payload.deployment_id }}" >> "$GITHUB_OUTPUT"
+          echo "slug=${{ github.event.client_payload.slug }}" >> "$GITHUB_OUTPUT"
+          echo "repo=${{ github.event.client_payload.repo_full_name }}" >> "$GITHUB_OUTPUT"
+          echo "branch=${{ github.event.client_payload.branch }}" >> "$GITHUB_OUTPUT"
+          echo "root_dir=${{ github.event.client_payload.root_dir || '.' }}" >> "$GITHUB_OUTPUT"
+          echo "install_cmd=${{ github.event.client_payload.install_cmd || 'npm install' }}" >> "$GITHUB_OUTPUT"
+          echo "build_cmd=${{ github.event.client_payload.build_cmd || 'npm run build' }}" >> "$GITHUB_OUTPUT"
+          echo "output_dir=${{ github.event.client_payload.output_dir || 'dist' }}" >> "$GITHUB_OUTPUT"
+          echo "framework=${{ github.event.client_payload.framework || 'vite' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Notify API build started
+        run: |
+          curl -sf -X POST "${{ secrets.CALLBACK_URL }}" \
+            -H "Content-Type: application/json" \
+            -H "x-internal-secret: ${{ secrets.INTERNAL_WEBHOOK_SECRET }}" \
+            -d '{
+              "deployment_id": "${{ steps.payload.outputs.deployment_id }}",
+              "project_id": "${{ steps.payload.outputs.project_id }}",
+              "status": "building",
+              "log_chunk": "Runner allocated. Cloning ${{ steps.payload.outputs.repo }}@${{ steps.payload.outputs.branch }}...\n"
+            }' || true
+
+      - name: Clone student repository
+        id: clone
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          git clone --depth 1 --branch "${{ steps.payload.outputs.branch }}" \
+            "https://github.com/${{ steps.payload.outputs.repo }}.git" student-app 2>&1 | tee /tmp/build.log
+          COMMIT_SHA=$(git -C student-app rev-parse --short HEAD)
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Install & Build student app
+        id: build
+        if: steps.clone.outcome == 'success'
+        continue-on-error: true
+        env:
+          CI: "true"
+          VITE_BASE: "/sites/${{ steps.payload.outputs.slug }}/"
+        run: |
+          set -o pipefail
+          cd "student-app/${{ steps.payload.outputs.root_dir }}"
+          echo ">>> Running: ${{ steps.payload.outputs.install_cmd }}" | tee -a /tmp/build.log
+          bash -c "${{ steps.payload.outputs.install_cmd }}" 2>&1 | tee -a /tmp/build.log
+
+          BUILD_CMD="${{ steps.payload.outputs.build_cmd }}"
+          if [[ "${{ steps.payload.outputs.framework }}" == "vite" && "$BUILD_CMD" != *"--base"* ]]; then
+            echo ">>> Injecting Vite base path: /sites/${{ steps.payload.outputs.slug }}/" | tee -a /tmp/build.log
+            npx vite build --base="/sites/${{ steps.payload.outputs.slug }}/" 2>&1 | tee -a /tmp/build.log
+          else
+            echo ">>> Running: $BUILD_CMD" | tee -a /tmp/build.log
+            bash -c "$BUILD_CMD" 2>&1 | tee -a /tmp/build.log
+          fi
+
+      - name: Upload built artifacts to Supabase Storage
+        id: upload
+        if: steps.clone.outcome == 'success' && steps.build.outcome == 'success'
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TARGET_DIR: student-app/${{ steps.payload.outputs.root_dir }}/${{ steps.payload.outputs.output_dir }}
+          STORAGE_PREFIX: ${{ steps.payload.outputs.slug }}/${{ steps.payload.outputs.deployment_id }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const root = process.env.TARGET_DIR;
+            const prefix = process.env.STORAGE_PREFIX;
+            const base = process.env.SUPABASE_URL;
+            const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+            if (!fs.existsSync(root)) {
+              console.error("ERROR: Output directory not found:", root);
+              process.exit(1);
+            }
+
+            const mimeMap = {
+              ".html": "text/html; charset=utf-8",
+              ".js": "application/javascript; charset=utf-8",
+              ".mjs": "application/javascript; charset=utf-8",
+              ".css": "text/css; charset=utf-8",
+              ".json": "application/json",
+              ".svg": "image/svg+xml",
+              ".png": "image/png",
+              ".jpg": "image/jpeg",
+              ".jpeg": "image/jpeg",
+              ".webp": "image/webp",
+              ".ico": "image/x-icon",
+              ".woff2": "font/woff2",
+              ".txt": "text/plain; charset=utf-8"
+            };
+
+            function walk(dir) {
+              const entries = fs.readdirSync(dir, { withFileTypes: true });
+              return entries.flatMap(e => {
+                const full = path.join(dir, e.name);
+                return e.isDirectory() ? walk(full) : [full];
+              });
+            }
+
+            (async () => {
+              const files = walk(root);
+              console.log(`Uploading ${files.length} files to deployments/${prefix}/...`);
+              for (const file of files) {
+                const rel = path.relative(root, file).replace(/\\/g, "/");
+                const contentType = mimeMap[path.extname(file).toLowerCase()] || "application/octet-stream";
+                const body = fs.readFileSync(file);
+                const url = `${base}/storage/v1/object/deployments/${prefix}/${rel}`;
+                const res = await fetch(url, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${key}`,
+                    apikey: key,
+                    "Content-Type": contentType,
+                    "x-upsert": "true"
+                  },
+                  body
+                });
+                if (!res.ok) {
+                  const err = await res.text();
+                  console.error(`Failed upload ${rel}: ${res.status} ${err}`);
+                  process.exit(1);
+                }
+              }
+              console.log("Upload complete!");
+            })();
+          ' 2>&1 | tee -a /tmp/build.log
+
+      - name: Send final build callback to Control Plane API
+        if: always()
+        env:
+          CALLBACK_URL: ${{ secrets.CALLBACK_URL }}
+          INTERNAL_SECRET: ${{ secrets.INTERNAL_WEBHOOK_SECRET }}
+          DEPLOYMENT_ID: ${{ steps.payload.outputs.deployment_id }}
+          PROJECT_ID: ${{ steps.payload.outputs.project_id }}
+          SLUG: ${{ steps.payload.outputs.slug }}
+          COMMIT_SHA: ${{ steps.clone.outputs.commit_sha }}
+          UPLOAD_OK: ${{ steps.upload.outcome }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const rawLogs = fs.existsSync("/tmp/build.log")
+              ? fs.readFileSync("/tmp/build.log", "utf8").slice(-20000)
+              : "Build ended without log output.";
+            const readmePath = "student-app/README.md";
+            const readme = fs.existsSync(readmePath)
+              ? fs.readFileSync(readmePath, "utf8").slice(0, 15000)
+              : "";
+            const ok = process.env.UPLOAD_OK === "success";
+            const payload = {
+              deployment_id: process.env.DEPLOYMENT_ID,
+              project_id: process.env.PROJECT_ID,
+              status: ok ? "ready" : "failed",
+              commit_sha: process.env.COMMIT_SHA || null,
+              storage_path: ok ? `${process.env.SLUG}/${process.env.DEPLOYMENT_ID}` : null,
+              raw_logs: rawLogs,
+              readme
+            };
+            fetch(process.env.CALLBACK_URL, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-internal-secret": process.env.INTERNAL_SECRET
+              },
+              body: JSON.stringify(payload)
+            }).then(async r => {
+              console.log("Callback status:", r.status, await r.text());
+            }).catch(e => {
+              console.error("Callback failed:", e);
+              process.exit(1);
+            });
+          '
