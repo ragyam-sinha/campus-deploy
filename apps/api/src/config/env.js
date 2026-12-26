@@ -31,7 +31,10 @@ export const env = {
   encryptionKey: process.env.ENCRYPTION_KEY || "",
   internalWebhookSecret: process.env.INTERNAL_WEBHOOK_SECRET || "dev-internal-secret",
 
-  ragServiceUrl: process.env.RAG_SERVICE_URL || "http://localhost:8000",
+  ragServiceUrl: (() => {
+    const raw = (process.env.RAG_SERVICE_URL || "http://localhost:8000").trim().replace(/\/+$/, "");
+    return /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  })(),
   baseDomain: process.env.BASE_DOMAIN || ""
 };
 

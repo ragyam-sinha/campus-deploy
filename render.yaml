@@ -1,0 +1,82 @@
+# Render Blueprint — CampusDeploy AI Free-Tier Services ($0, no credit card)
+# Deploy via: https://dashboard.render.com/blueprints -> Connect ragyam-sinha/campus-deploy
+
+services:
+  # 1. Control Plane API (Node.js / Express)
+  - type: web
+    name: campus-deploy-api
+    runtime: node
+    plan: free
+    rootDir: apps/api
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: QUEUE_DRIVER
+        value: pg-boss
+      - key: SUPABASE_STORAGE_BUCKET
+        value: deployments
+      - key: SUPABASE_URL
+        value: https://hwsaxavbjoegxyytuxbv.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_EnfE9SZz-McKtYvYu64Ptw_eAGRrPtv
+      - key: FRONTEND_URL
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CALLBACK_URL
+        sync: false
+      - key: GITHUB_BUILDER_REPO
+        value: ragyam-sinha/campus-deploy
+      - key: GITHUB_BUILDER_PAT
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: INTERNAL_WEBHOOK_SECRET
+        generateValue: true
+      - key: GITHUB_WEBHOOK_SECRET
+        generateValue: true
+      - key: RAG_SERVICE_URL
+        fromService:
+          type: web
+          name: campus-deploy-rag
+          property: hostport
+
+  # 2. RAG Intelligence Microservice (Python / FastAPI)
+  - type: web
+    name: campus-deploy-rag
+    runtime: python
+    plan: free
+    rootDir: apps/rag-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: GEMINI_LLM_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_EMBED_MODEL
+        value: text-embedding-004
+      - key: EMBEDDING_DIM
+        value: 768
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: "*"
