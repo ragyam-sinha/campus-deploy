@@ -82,9 +82,7 @@ router.get("/github", (req, res) => {
   const reqHost = getRequestHost(req);
   const cbHost = getCallbackHost(env.githubCallbackUrl);
   if (reqHost && cbHost && reqHost !== cbHost) {
-    return res.redirect(
-      `/login?error=oauth_origin_mismatch`
-    );
+    return res.redirect(`${env.frontendUrl}/login?error=oauth_origin_mismatch`);
   }
   const state = crypto.randomBytes(16).toString("hex");
   setOAuthStateCookie(res, state);
@@ -102,6 +100,13 @@ router.get("/github/callback", async (req, res) => {
   const { code, state } = req.query;
   const savedState = req.cookies?.[OAUTH_STATE_COOKIE];
   const feUrl = getPostAuthFrontendUrl(env.githubCallbackUrl);
+  console.log("[auth] github callback:", {
+    host: getRequestHost(req),
+    hasCode: Boolean(code),
+    hasState: Boolean(state),
+    hasSavedCookie: Boolean(savedState),
+    stateMatches: Boolean(state && savedState && state === savedState)
+  });
   if (!code) {
     return res.redirect(`${feUrl}/login?error=missing_code`);
   }
@@ -122,7 +127,8 @@ router.get("/github/callback", async (req, res) => {
     });
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) {
-      return res.redirect(`${env.frontendUrl}/login?error=oauth_exchange_failed`);
+      console.warn("[auth] github token exchange failed:", tokenData.error || "no_token");
+      return res.redirect(`${feUrl}/login?error=oauth_exchange_failed`);
     }
 
     const accessToken = tokenData.access_token;
@@ -226,9 +232,7 @@ router.get("/google", (req, res) => {
   const reqHost = getRequestHost(req);
   const cbHost = getCallbackHost(env.googleCallbackUrl);
   if (reqHost && cbHost && reqHost !== cbHost) {
-    return res.redirect(
-      `/login?error=oauth_origin_mismatch`
-    );
+    return res.redirect(`${env.frontendUrl}/login?error=oauth_origin_mismatch`);
   }
   const state = crypto.randomBytes(16).toString("hex");
   setOAuthStateCookie(res, state);
