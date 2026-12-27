@@ -24,6 +24,25 @@ export default function LiveLogViewer({ deploymentId, onStatusChange }) {
   useEffect(() => {
     if (!deploymentId) return;
 
+    let cancelled = false;
+    const syncFromDb = async () => {
+      try {
+        const dep = await deployApi.get(deploymentId);
+        if (cancelled || !dep) return;
+        setLogSnapshot({
+          chunk: dep.raw_logs || "",
+          status: dep.status,
+          ragDiagnosis: dep.rag_diagnosis_json
+        });
+        if (onStatusChangeRef.current) {
+          onStatusChangeRef.current(dep);
+        }
+        return dep.status;
+      } catch {
+        return null;
+      }
+    };
+
     const es = new EventSource(deployApi.streamUrl(deploymentId), {
       withCredentials: true
     });
@@ -49,10 +68,22 @@ export default function LiveLogViewer({ deploymentId, onStatusChange }) {
     };
 
     es.onerror = () => {
-      // Browser auto-reconnects SSE; close only on unmount
+      // Browser auto-reconnects SSE; DB polling below keeps UI fresh
     };
 
-    return () => es.close();
+    // Fallback DB poll every 3s so status & logs always update even when
+    // GitHub Actions callbacks land on another API instance (e.g. Render vs local)
+    const poll = setInterval(async () => {
+      const currentStatus = useAppStore.getState().liveStatus;
+      if (currentStatus === "ready" || currentStatus === "failed") return;
+      await syncFromDb();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      es.close();
+    };
   }, [deploymentId, setLogSnapshot, appendLogChunk]);
 
   useEffect(() => {

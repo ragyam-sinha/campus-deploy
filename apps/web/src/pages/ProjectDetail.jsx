@@ -33,7 +33,11 @@ export default function ProjectDetail() {
   const { data: deployments = [] } = useQuery({
     queryKey: ["projects", id, "deployments"],
     queryFn: () => deployApi.listForProject(id),
-    refetchInterval: 8000
+    refetchInterval: (query) => {
+      const list = query.state.data || [];
+      const hasActive = list.some((d) => d.status === "queued" || d.status === "building");
+      return hasActive ? 3000 : 10000;
+    }
   });
 
   const activeDeployId = selectedDeployId || deployments[0]?.id || null;
