@@ -11,7 +11,7 @@ const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*/;
 const NOISE_RE =
   /^(added \d+ packages|up to date|found \d+ vulnerabilities|\[?\d+%\]?|npm notice.*|downloading .*)$/i;
 const ERROR_LINE_RE =
-  /(error|err!|eresolve|failed|exception|traceback|syntaxerror|typeerror|module not found|cannot find module|modulenotfounderror|disallowedhost|oom|exit code 137|killed|command failed|eaddrinuse|could not resolve|enoent|permission denied)/i;
+  /(error|err!|eresolve|failed|exception|traceback|syntaxerror|typeerror|module not found|cannot find module|modulenotfounderror|disallowedhost|oom|exit code 137|killed|command failed|eaddrinuse|could not resolve|enoent|permission denied|command not found|:\s*not found|ebadengine|unsupported engine|missing script|pnpm:\s*not found|yarn:\s*not found)/i;
 const ENV_JS_RE = /(?:import\.meta\.env|process\.env)\.([A-Z][A-Z0-9_]{2,})/g;
 const ENV_PY_RE = /os\.(?:getenv|environ\.get)\(["']([A-Z][A-Z0-9_]{2,})["']/g;
 
@@ -94,7 +94,7 @@ export function pruneLogs(rawLogs, contextLines = 4, maxChars = 3500) {
     return {
       pruned_text: tail.join("\n").slice(-maxChars),
       error_signature: sig,
-      matched_error_lines: tail.slice(-3)
+      matched_error_lines: tail.slice(-3).reverse()
     };
   }
 
@@ -122,7 +122,7 @@ export function pruneLogs(rawLogs, contextLines = 4, maxChars = 3500) {
   return {
     pruned_text: excerpt.join("\n").slice(-maxChars),
     error_signature: sig,
-    matched_error_lines: hits.slice(0, 5).map((i) => cleaned[i])
+    matched_error_lines: hits.slice(-5).map((i) => cleaned[i])
   };
 }
 
@@ -132,7 +132,13 @@ export function retrieveKnowledge(queryText, framework, limit = 4) {
   const fw = (framework || "").toLowerCase();
 
   const scored = docs
-    .filter((d) => !fw || fw === "unknown" || d.framework === fw || d.framework === "platform")
+    .filter((d) => {
+      if (!fw || fw === "unknown" || fw === "static") return true;
+      if (fw === "vite" || fw === "cra" || fw === "nextjs") {
+        return d.framework === "vite" || d.framework === "node" || d.framework === "platform";
+      }
+      return d.framework === fw || d.framework === "platform";
+    })
     .map((doc) => {
       let score = 0;
       for (const tok of qTokens) {
@@ -162,9 +168,16 @@ export function localDiagnoseBuild({ framework = "unknown", raw_logs = "", stage
   const fixMatch = top?.content.match(/\*\*Fix:\*\*\s*([\s\S]+)/i);
   const codeBlock = top?.content.match(/```[\w]*\n([\s\S]*?)```/);
 
+  const primaryLine =
+    [...pruned.matched_error_lines]
+      .reverse()
+      .find((l) => /(not found|error|err!|eresolve|failed|exception|oom|killed|missing)/i.test(l)) ||
+    pruned.matched_error_lines[pruned.matched_error_lines.length - 1] ||
+    pruned.matched_error_lines[0];
+
   return {
     root_cause:
-      pruned.matched_error_lines[0]?.slice(0, 180) ||
+      primaryLine?.slice(0, 180) ||
       `Build failed during ${stage}. Check the retrieved troubleshooting guide.`,
     explanation: top
       ? top.content.split(/\*\*Fix:\*\*/i)[0].trim().slice(0, 360)

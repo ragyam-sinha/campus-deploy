@@ -1,6 +1,12 @@
 import dotenv from "dotenv";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 
 dotenv.config();
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_WEB_DIST = path.resolve(__dirname, "../../../web/dist");
 
 export const env = {
   port: Number(process.env.PORT || 4000),
@@ -42,6 +48,12 @@ export const env = {
   })(),
   baseDomain: process.env.BASE_DOMAIN || "",
   localSitesDir: process.env.LOCAL_SITES_DIR || "",
+  webDistDir: (() => {
+    if (process.env.SERVE_WEB_DIST === "false") return "";
+    const custom = (process.env.WEB_DIST_DIR || "").trim();
+    if (custom) return fs.existsSync(custom) ? custom : "";
+    return fs.existsSync(DEFAULT_WEB_DIST) ? DEFAULT_WEB_DIST : "";
+  })(),
   cookieSameSite: (() => {
     const explicit = (process.env.COOKIE_SAME_SITE || "").trim().toLowerCase();
     if (explicit === "lax" || explicit === "strict" || explicit === "none") return explicit;
@@ -72,6 +84,7 @@ export function getConfigStatus() {
     supabaseRest: Boolean(env.supabaseUrl && env.supabasePublishableKey),
     supabaseStorage: Boolean(env.supabaseUrl && env.supabaseServiceKey),
     localSitesStorage: Boolean(env.localSitesDir),
+    servingWebDist: Boolean(env.webDistDir),
     githubOAuth: Boolean(env.githubClientId && env.githubClientSecret),
     googleOAuth: Boolean(env.googleClientId && env.googleClientSecret),
     githubBuilder: Boolean(env.githubBuilderRepo && env.githubBuilderPat),

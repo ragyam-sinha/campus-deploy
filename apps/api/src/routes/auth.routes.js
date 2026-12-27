@@ -17,7 +17,7 @@ function setOAuthStateCookie(res, state) {
   res.cookie(OAUTH_STATE_COOKIE, state, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.isProd,
+    secure: env.cookieSecure,
     maxAge: 10 * 60 * 1000,
     path: "/auth"
   });
@@ -38,16 +38,53 @@ function isCollegeEmail(email) {
   return Boolean(email && /\.(edu|ac\.[a-z]{2,})$/i.test(email));
 }
 
+function getCallbackHost(callbackUrl) {
+  try {
+    return new URL(callbackUrl).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function getRequestHost(req) {
+  return String(req.headers["x-forwarded-host"] || req.headers.host || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+}
+
+function getPostAuthFrontendUrl(callbackUrl) {
+  // In single-host mode (when FRONTEND_URL == PUBLIC_API_URL), redirect to the
+  // callback's own origin so the HTTP-only session cookie is always present.
+  try {
+    const fe = new URL(env.frontendUrl);
+    const api = new URL(env.publicApiUrl);
+    if (fe.origin === api.origin) {
+      return new URL(callbackUrl).origin;
+    }
+  } catch {
+    // Fall back to FRONTEND_URL
+  }
+  return env.frontendUrl;
+}
+
 // =========================================================
 // GitHub OAuth 2.0
 // =========================================================
 
 // GET /auth/github -> Redirect student to GitHub OAuth
-router.get("/github", (_req, res) => {
+router.get("/github", (req, res) => {
   if (!env.githubClientId || !env.githubClientSecret) {
     return res.status(503).json({
       error: "GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET."
     });
+  }
+  const reqHost = getRequestHost(req);
+  const cbHost = getCallbackHost(env.githubCallbackUrl);
+  if (reqHost && cbHost && reqHost !== cbHost) {
+    return res.redirect(
+      `/login?error=oauth_origin_mismatch`
+    );
   }
   const state = crypto.randomBytes(16).toString("hex");
   setOAuthStateCookie(res, state);
@@ -60,11 +97,16 @@ router.get("/github", (_req, res) => {
   return res.redirect(`https://github.com/login/oauth/authorize?${params.toString()}`);
 });
 
-// GET /auth/github/callback -> Exchange code, upsert user, set HTTP-only JWT cookie
+// GET /auth/github/callback -> Verify state, exchange code, upsert user, set HTTP-only JWT cookie
 router.get("/github/callback", async (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
+  const savedState = req.cookies?.[OAUTH_STATE_COOKIE];
+  const feUrl = getPostAuthFrontendUrl(env.githubCallbackUrl);
   if (!code) {
-    return res.redirect(`${env.frontendUrl}/login?error=missing_code`);
+    return res.redirect(`${feUrl}/login?error=missing_code`);
+  }
+  if (!state || !savedState || state !== savedState) {
+    return res.redirect(`${feUrl}/login?error=invalid_oauth_state`);
   }
 
   try {
@@ -163,10 +205,10 @@ router.get("/github/callback", async (req, res) => {
 
     res.clearCookie(OAUTH_STATE_COOKIE, { path: "/auth" });
     setSessionCookie(res, signSessionToken(user));
-    return res.redirect(`${env.frontendUrl}/dashboard`);
+    return res.redirect(`${feUrl}/dashboard`);
   } catch (err) {
     console.error("[auth] github callback error:", err.message);
-    return res.redirect(`${env.frontendUrl}/login?error=server_error`);
+    return res.redirect(`${feUrl}/login?error=server_error`);
   }
 });
 
@@ -175,11 +217,18 @@ router.get("/github/callback", async (req, res) => {
 // =========================================================
 
 // GET /auth/google -> Redirect student to Google OAuth 2.0 consent screen
-router.get("/google", (_req, res) => {
+router.get("/google", (req, res) => {
   if (!env.googleClientId || !env.googleClientSecret) {
     return res.status(503).json({
       error: "Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
     });
+  }
+  const reqHost = getRequestHost(req);
+  const cbHost = getCallbackHost(env.googleCallbackUrl);
+  if (reqHost && cbHost && reqHost !== cbHost) {
+    return res.redirect(
+      `/login?error=oauth_origin_mismatch`
+    );
   }
   const state = crypto.randomBytes(16).toString("hex");
   setOAuthStateCookie(res, state);
@@ -199,12 +248,13 @@ router.get("/google", (_req, res) => {
 router.get("/google/callback", async (req, res) => {
   const { code, state } = req.query;
   const savedState = req.cookies?.[OAUTH_STATE_COOKIE];
+  const feUrl = getPostAuthFrontendUrl(env.googleCallbackUrl);
 
   if (!code) {
-    return res.redirect(`${env.frontendUrl}/login?error=missing_code`);
+    return res.redirect(`${feUrl}/login?error=missing_code`);
   }
   if (!state || !savedState || state !== savedState) {
-    return res.redirect(`${env.frontendUrl}/login?error=invalid_oauth_state`);
+    return res.redirect(`${feUrl}/login?error=invalid_oauth_state`);
   }
 
   try {
@@ -278,10 +328,10 @@ router.get("/google/callback", async (req, res) => {
 
     res.clearCookie(OAUTH_STATE_COOKIE, { path: "/auth" });
     setSessionCookie(res, signSessionToken(user));
-    return res.redirect(`${env.frontendUrl}/dashboard`);
+    return res.redirect(`${feUrl}/dashboard`);
   } catch (err) {
     console.error("[auth] google callback error:", err.message);
-    return res.redirect(`${env.frontendUrl}/login?error=server_error`);
+    return res.redirect(`${feUrl}/login?error=server_error`);
   }
 });
 

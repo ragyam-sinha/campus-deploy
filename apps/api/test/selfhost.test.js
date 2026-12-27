@@ -37,6 +37,7 @@ test.before(async () => {
       SUPABASE_URL: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
       LOCAL_SITES_DIR: tmpSitesDir,
+      SERVE_WEB_DIST: "false",
       BASE_DOMAIN: "mycampus.duckdns.org",
       FRONTEND_URL: "https://mycampus.duckdns.org",
       PUBLIC_API_URL: "https://mycampus.duckdns.org",

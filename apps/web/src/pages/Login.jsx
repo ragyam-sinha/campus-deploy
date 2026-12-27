@@ -92,7 +92,22 @@ export default function Login({ user }) {
 
           {error && (
             <div className="mx-auto mt-6 max-w-md rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
-              Sign-in error: <span className="font-mono font-semibold">{error}</span>
+              {error === "oauth_origin_mismatch" ? (
+                <span>
+                  OAuth callback is configured for a different host. Sign in from the configured
+                  host (e.g. <code className="font-mono font-semibold">http://localhost:4000/login</code>)
+                  or update your OAuth callback URLs.
+                </span>
+              ) : error === "invalid_oauth_state" ? (
+                <span>
+                  Sign-in session expired or started on a different URL. Please try again on the
+                  same domain.
+                </span>
+              ) : (
+                <>
+                  Sign-in error: <span className="font-mono font-semibold">{error}</span>
+                </>
+              )}
             </div>
           )}
 

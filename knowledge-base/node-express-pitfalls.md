@@ -27,3 +27,17 @@ Mixing `import` syntax without `"type": "module"` in `package.json`, or omitting
 ## `npm ci` Fails Because `package-lock.json` Is Missing
 Strict CI installs using `npm ci` fail if `package-lock.json` is gitignored or out of sync with `package.json`.
 **Fix:** Run `npm install` locally, commit `package-lock.json`, and push to GitHub.
+
+## `pnpm: not found` or `yarn: not found` During Build
+A monorepo or project script calls `pnpm` (e.g., `pnpm --filter web build`) or `yarn`, but the build runner did not have that package manager installed or defaulted to `npm install`.
+**Fix:** Commit `pnpm-lock.yaml` (CampusDeploy's builder auto-detects `pnpm-lock.yaml` and runs `pnpm install` with pnpm enabled on Node 22), or switch the root `build` script to standard `npm run build` / install `pnpm` globally:
+```bash
+corepack enable && corepack prepare pnpm@latest --activate
+```
+
+## `EBADENGINE Unsupported engine` (Node Version Mismatch)
+Dependencies such as `concurrently@10+` or `chalk@6+` require Node.js `>=22`, while older runners default to Node 20 and print `EBADENGINE` warnings or fail during install.
+**Fix:** Upgrade the build runner to Node.js 22+ and specify your engine version in `package.json`:
+```json
+"engines": { "node": ">=22" }
+```

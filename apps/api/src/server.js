@@ -1,4 +1,6 @@
 import express from "express";
+import fs from "fs";
+import path from "path";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -26,7 +28,9 @@ app.use(
       directives: {
         ...helmet.contentSecurityPolicy.getDefaultDirectives(),
         "img-src": ["'self'", "data:", "https:"],
-        "upgrade-insecure-requests": env.isProd ? [] : null
+        "style-src": ["'self'", "'unsafe-inline'", "https:"],
+        "font-src": ["'self'", "data:", "https:"],
+        "upgrade-insecure-requests": env.isProd && /^https:\/\//i.test(env.publicApiUrl) ? [] : null
       }
     }
   })
@@ -98,8 +102,19 @@ app.get("/api/public/showcase", async (req, res) => {
       const params = [];
       let where = "WHERE p.is_public = TRUE";
       if (q) {
-        params.push(`%${q}%`);
-        where += ` AND (p.name ILIKE $1 OR p.description ILIKE $1 OR p.framework ILIKE $1 OR array_to_string(p.tech_stack, ' ') ILIKE $1)`;
+        const terms = q
+          .split(/\s+/)
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 6);
+        const clauses = terms.map((term) => {
+          params.push(`%${term}%`);
+          const idx = params.length;
+          return `(p.name ILIKE $${idx} OR p.description ILIKE $${idx} OR p.framework ILIKE $${idx} OR array_to_string(p.tech_stack, ' ') ILIKE $${idx})`;
+        });
+        if (clauses.length > 0) {
+          where += ` AND (${clauses.join(" AND ")})`;
+        }
       }
       const result = await query(
         `SELECT p.id, p.name, p.slug, p.description, p.framework, p.tech_stack, p.live_url, p.repo_full_name,
@@ -177,6 +192,30 @@ app.use("/api/github", githubRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api", deployRoutes);
 app.use("/api", webhookRoutes);
+
+// Unified self-hosted mode: serve built apps/web/dist from this same server (no Vercel needed)
+if (env.webDistDir && fs.existsSync(path.join(env.webDistDir, "index.html"))) {
+  app.use(
+    "/assets",
+    express.static(path.join(env.webDistDir, "assets"), {
+      maxAge: "1y",
+      immutable: true
+    })
+  );
+  app.use(express.static(env.webDistDir, { index: false }));
+  app.get("*", (req, res, next) => {
+    if (
+      req.path.startsWith("/api/") ||
+      req.path.startsWith("/auth/") ||
+      req.path.startsWith("/sites/") ||
+      req.path === "/health"
+    ) {
+      return next();
+    }
+    res.setHeader("Cache-Control", "no-cache");
+    return res.sendFile(path.join(env.webDistDir, "index.html"));
+  });
+}
 
 // 404 & error handler
 app.use((_req, res) => {

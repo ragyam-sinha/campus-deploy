@@ -132,8 +132,19 @@ export async function buildStaticSiteLocally({
       VITE_BASE: `/sites/${slug}/`
     };
 
-    record(`>>> Running install: ${installCmd}`);
-    const installOut = await execFileAsync("sh", ["-c", installCmd], {
+    let effectiveInstallCmd = installCmd;
+    if (effectiveInstallCmd === "npm install") {
+      const hasPnpmLock = await fs
+        .stat(path.join(buildContext, "pnpm-lock.yaml"))
+        .then((s) => s.isFile())
+        .catch(() => false);
+      if (hasPnpmLock) {
+        effectiveInstallCmd = "pnpm install";
+      }
+    }
+
+    record(`>>> Running install: ${effectiveInstallCmd}`);
+    const installOut = await execFileAsync("sh", ["-c", effectiveInstallCmd], {
       cwd: buildContext,
       env: buildEnv,
       timeout: BUILD_TIMEOUT_MS,

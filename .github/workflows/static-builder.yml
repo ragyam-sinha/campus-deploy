@@ -35,10 +35,16 @@ jobs:
           echo "output_dir=${{ github.event.client_payload.output_dir || 'dist' }}" >> "$GITHUB_OUTPUT"
           echo "framework=${{ github.event.client_payload.framework || 'vite' }}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
 
       - name: Notify API build started
         run: |
@@ -72,8 +78,12 @@ jobs:
         run: |
           set -o pipefail
           cd "student-app/${{ steps.payload.outputs.root_dir }}"
-          echo ">>> Running: ${{ steps.payload.outputs.install_cmd }}" | tee -a /tmp/build.log
-          bash -c "${{ steps.payload.outputs.install_cmd }}" 2>&1 | tee -a /tmp/build.log
+          INSTALL_CMD="${{ steps.payload.outputs.install_cmd }}"
+          if [[ "$INSTALL_CMD" == "npm install" && -f "pnpm-lock.yaml" ]]; then
+            INSTALL_CMD="pnpm install"
+          fi
+          echo ">>> Running: $INSTALL_CMD" | tee -a /tmp/build.log
+          bash -c "$INSTALL_CMD" 2>&1 | tee -a /tmp/build.log
 
           BUILD_CMD="${{ steps.payload.outputs.build_cmd }}"
           if [[ "${{ steps.payload.outputs.framework }}" == "vite" && "$BUILD_CMD" != *"--base"* ]]; then
