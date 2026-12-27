@@ -44,25 +44,25 @@ function Navbar({ user }) {
           </span>
         </Link>
 
-        <nav className="flex items-center gap-1 rounded-2xl border border-violet-200/60 bg-lavender-50/75 p-1">
-          <Link to="/showcase" className={navClass("/showcase")}>
-            <Compass className="h-4 w-4" />
+        <nav className="flex shrink-0 items-center gap-1 rounded-2xl border border-violet-200/60 bg-lavender-50/75 p-1">
+          <Link to="/showcase" className={`${navClass("/showcase")} whitespace-nowrap`}>
+            <Compass className="h-4 w-4 shrink-0" />
             Showcase
           </Link>
           {user && (
-            <Link to="/dashboard" className={navClass("/dashboard")}>
-              <LayoutDashboard className="h-4 w-4" />
+            <Link to="/dashboard" className={`${navClass("/dashboard")} whitespace-nowrap`}>
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
               Dashboard
             </Link>
           )}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {user ? (
             <>
               <Link
                 to={`/@${user.username}`}
-                className="flex items-center gap-2 rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs font-medium text-lavender-900 shadow-soft transition hover:border-violet-300"
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs font-medium text-lavender-900 shadow-soft transition hover:border-violet-300"
               >
                 {user.avatar_url && (
                   <img src={user.avatar_url} alt={user.username} className="h-5 w-5 rounded-full ring-1 ring-violet-200" />
@@ -71,14 +71,14 @@ function Navbar({ user }) {
               </Link>
               <button
                 onClick={() => logoutMutation.mutate()}
-                className="rounded-xl p-2 text-[#6e6588] transition hover:bg-lavender-100 hover:text-violet-700"
+                className="shrink-0 rounded-xl p-2 text-[#6e6588] transition hover:bg-lavender-100 hover:text-violet-700"
                 title="Sign out"
               >
                 <LogOut className="h-4 w-4" />
               </button>
             </>
           ) : (
-            <Link to="/login" className="btn-primary py-2">
+            <Link to="/login" className="btn-primary shrink-0 whitespace-nowrap py-2">
               <Github className="h-4 w-4" />
               Sign in
             </Link>
