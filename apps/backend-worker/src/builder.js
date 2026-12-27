@@ -20,7 +20,7 @@ export async function buildImageWithRailpack({
   const logs = [];
 
   const record = (msg) => {
-    const line = `${msg}\n`;
+    const line = msg.endsWith("\n") ? msg : `${msg}\n`;
     logs.push(line);
     onLog(line);
   };
@@ -34,18 +34,39 @@ export async function buildImageWithRailpack({
     );
     if (cloneOut.stdout) record(cloneOut.stdout);
 
-    const buildContext = path.join(workDir, "app", rootDir);
-    record(`Building OCI image ${imageTag} via Railpack (timeout ${BUILD_TIMEOUT_MS / 1000}s)...`);
+    const appDir = path.join(workDir, "app");
+    const buildContext = path.resolve(appDir, rootDir || ".");
+    if (buildContext !== path.resolve(appDir) && !buildContext.startsWith(path.resolve(appDir) + path.sep)) {
+      throw new Error(`Unsafe rootDir outside repository: ${rootDir}`);
+    }
 
-    const buildOut = await execFileAsync(
-      "railpack",
-      ["build", buildContext, "--name", imageTag],
-      { cwd: buildContext, timeout: BUILD_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 }
-    );
+    const dockerfilePath = path.join(buildContext, "Dockerfile");
+    const hasDockerfile = await fs
+      .stat(dockerfilePath)
+      .then((s) => s.isFile())
+      .catch(() => false);
+
+    let buildOut;
+    if (hasDockerfile) {
+      record(`Detected Dockerfile — building OCI image ${imageTag} via docker build...`);
+      buildOut = await execFileAsync(
+        "docker",
+        ["build", "-t", imageTag, "-f", dockerfilePath, buildContext],
+        { cwd: buildContext, timeout: BUILD_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 }
+      );
+    } else {
+      record(`Building OCI image ${imageTag} via Railpack (timeout ${BUILD_TIMEOUT_MS / 1000}s)...`);
+      buildOut = await execFileAsync(
+        "railpack",
+        ["build", buildContext, "--name", imageTag],
+        { cwd: buildContext, timeout: BUILD_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 }
+      );
+    }
+
     if (buildOut.stdout) record(buildOut.stdout);
     if (buildOut.stderr) record(buildOut.stderr);
 
-    const shaOut = await execFileAsync("git", ["-C", path.join(workDir, "app"), "rev-parse", "--short", "HEAD"]);
+    const shaOut = await execFileAsync("git", ["-C", appDir, "rev-parse", "--short", "HEAD"]);
     const commitSha = shaOut.stdout.trim();
 
     record(`Image built successfully: ${imageTag} (${commitSha})`);

@@ -24,13 +24,25 @@ function allocateFreePort(start = 10000, end = 11000) {
   });
 }
 
-export async function startContainer({ slug, deploymentId, projectId, imageTag, envVars = {} }) {
+export async function startContainer({
+  slug,
+  deploymentId,
+  projectId,
+  imageTag,
+  envVars = {},
+  alwaysOn = false
+}) {
   const containerName = `campus-${slug}`;
-  const hostPort = await allocateFreePort(
-    Number(process.env.PORT_RANGE_START || 10000),
-    Number(process.env.PORT_RANGE_END || 11000)
-  );
+  const dockerNetwork = (process.env.DOCKER_NETWORK || "").trim();
   const internalPort = 8080;
+  // In shared Docker network mode, Caddy routes directly to campus-<slug>:8080
+  // without binding any host port (avoids collisions when worker runs in Docker).
+  const hostPort = dockerNetwork
+    ? internalPort
+    : await allocateFreePort(
+        Number(process.env.PORT_RANGE_START || 10000),
+        Number(process.env.PORT_RANGE_END || 11000)
+      );
 
   // Replace any previous container for this slug cleanly
   try {
@@ -47,6 +59,23 @@ export async function startContainer({ slug, deploymentId, projectId, imageTag, 
     HOST: "0.0.0.0"
   }).map(([k, v]) => `${k}=${v}`);
 
+  const hostConfig = {
+    Memory: MEMORY_LIMIT,
+    NanoCpus: Math.floor(CPU_LIMIT * 1e9),
+    PidsLimit: PIDS_LIMIT,
+    Privileged: false,
+    SecurityOpt: ["no-new-privileges:true"],
+    RestartPolicy: { Name: alwaysOn ? "unless-stopped" : "no" }
+  };
+
+  if (dockerNetwork) {
+    hostConfig.NetworkMode = dockerNetwork;
+  } else {
+    hostConfig.PortBindings = {
+      [`${internalPort}/tcp`]: [{ HostIp: "127.0.0.1", HostPort: String(hostPort) }]
+    };
+  }
+
   const container = await docker.createContainer({
     name: containerName,
     Image: imageTag,
@@ -56,24 +85,16 @@ export async function startContainer({ slug, deploymentId, projectId, imageTag, 
       "campus.managed": "true",
       "campus.project_id": projectId,
       "campus.deployment_id": deploymentId,
-      "campus.slug": slug
+      "campus.slug": slug,
+      "campus.always_on": alwaysOn ? "true" : "false"
     },
     ExposedPorts: { [`${internalPort}/tcp`]: {} },
-    HostConfig: {
-      Memory: MEMORY_LIMIT,
-      NanoCpus: Math.floor(CPU_LIMIT * 1e9),
-      PidsLimit: PIDS_LIMIT,
-      Privileged: false,
-      SecurityOpt: ["no-new-privileges:true"],
-      PortBindings: {
-        [`${internalPort}/tcp`]: [{ HostIp: "127.0.0.1", HostPort: String(hostPort) }]
-      },
-      RestartPolicy: { Name: "no" }
-    }
+    HostConfig: hostConfig
   });
 
   await container.start();
-  return { containerId: container.id, port: hostPort, containerName };
+  const upstream = dockerNetwork ? `${containerName}:${internalPort}` : `127.0.0.1:${hostPort}`;
+  return { containerId: container.id, port: hostPort, containerName, upstream };
 }
 
 export async function stopContainer(containerId) {

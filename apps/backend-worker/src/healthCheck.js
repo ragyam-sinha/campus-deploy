@@ -1,6 +1,9 @@
-export async function waitForHealthy(port, { timeoutMs = 45000, intervalMs = 1500 } = {}) {
+export async function waitForHealthy(target, { timeoutMs = 45000, intervalMs = 1500 } = {}) {
   const deadline = Date.now() + timeoutMs;
-  const urls = [`http://127.0.0.1:${port}/health`, `http://127.0.0.1:${port}/`];
+  const hostPort = typeof target === "number" || /^\d+$/.test(String(target))
+    ? `127.0.0.1:${target}`
+    : String(target).replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const urls = [`http://${hostPort}/health`, `http://${hostPort}/`];
 
   while (Date.now() < deadline) {
     for (const url of urls) {

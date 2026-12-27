@@ -201,6 +201,15 @@ npm run build --prefix apps/web # Production Vite build check
 
 ## Deploying for Free
 
+### Option A — Single-Host Self-Hosting (Recommended — No Vercel, No Render)
+Run the entire platform (`web`, `api`, `rag-service`, `backend-worker`, and wildcard HTTPS Caddy) on **one free Linux VM** (e.g., Oracle Cloud Always Free + DuckDNS):
+```bash
+cp .env.selfhost.example .env.selfhost
+bash infra/selfhost/deploy.sh main
+```
+See [infra/selfhost/SELF_HOSTING.md](infra/selfhost/SELF_HOSTING.md) for the full step-by-step $0 setup guide.
+
+### Option B — Split Free-Tier PaaS (Legacy)
 1. **Frontend (Vercel Hobby):** Import `ragyam-sinha/campus-deploy`, set **Root Directory** to `apps/web`, and add `VITE_API_URL` pointing to your deployed API. (`apps/web/vercel.json` handles SPA rewrites.)
 2. **Backend API & RAG (Render Free):** Open https://dashboard.render.com/blueprints, connect this repo, and let `render.yaml` create both `campus-deploy-api` and `campus-deploy-rag`.
 3. **GitHub Actions Secrets:** In *Settings → Secrets and variables → Actions*, add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CALLBACK_URL`, and `INTERNAL_WEBHOOK_SECRET` so `static-builder.yml` and the 5-day `keep-supabase-alive.yml` cron work automatically.

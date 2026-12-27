@@ -65,6 +65,23 @@ app.get("/health", async (_req, res) => {
 app.get("/sites/:slug", handleStaticSiteProxy);
 app.get("/sites/:slug/*", handleStaticSiteProxy);
 
+// Wildcard subdomain fallback from Caddy when a backend route isn't active yet
+app.use((req, res, next) => {
+  const fwdHost = String(req.headers["x-forwarded-host"] || "").toLowerCase();
+  const baseDomain = env.baseDomain.toLowerCase();
+  if (!baseDomain || !fwdHost || fwdHost === baseDomain || !fwdHost.endsWith(`.${baseDomain}`)) {
+    return next();
+  }
+  const slug = fwdHost.slice(0, -(baseDomain.length + 1)).split(".")[0];
+  if (!slug || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
+    return next();
+  }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  return res.status(503).send(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta http-equiv="refresh" content="5"/><title>${slug} — Starting</title><style>body{font-family:system-ui,sans-serif;background:#faf8ff;color:#1f1a38;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}div{text-align:center;max-width:420px;padding:32px;background:#fff;border:1px solid #ddd6fe;border-radius:16px}h1{margin:0 0 8px;font-size:20px}p{margin:0;color:#5c5476;font-size:14px;line-height:1.5}</style></head><body><div><h1>${slug} is starting up</h1><p>This app is hosted on CampusDeploy AI. Refreshing automatically in 5 seconds&hellip;</p></div></body></html>`
+  );
+});
+
 // Public campus showcase & student portfolio routes
 app.get("/api/public/showcase", async (req, res) => {
   const q = String(req.query.q || "").trim();

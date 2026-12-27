@@ -115,7 +115,7 @@ router.post("/internal/build-callback", requireInternalSecret, async (req, res) 
 
     const computedLiveUrl =
       live_url ||
-      (env.baseDomain
+      (project.type === "backend" && env.baseDomain
         ? `https://${project.slug}.${env.baseDomain}`
         : `${env.publicApiUrl}/sites/${project.slug}/`);
 

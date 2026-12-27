@@ -1,3 +1,4 @@
+import fs from "fs/promises";
 import path from "path";
 import mime from "mime-types";
 import { query, supabase } from "../config/db.js";
@@ -9,11 +10,57 @@ function sanitizeRelativePath(rawPath) {
   return cleaned || "index.html";
 }
 
+function sendAsset(res, requested, buffer) {
+  const contentType = mime.lookup(requested) || "application/octet-stream";
+  res.setHeader("Content-Type", contentType);
+  if (requested.includes("assets/")) {
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  } else {
+    res.setHeader("Cache-Control", "no-cache");
+  }
+  return res.status(200).send(buffer);
+}
+
+async function tryReadLocalSite(storagePath, requested) {
+  if (!env.localSitesDir) return null;
+  const baseDir = path.resolve(env.localSitesDir, storagePath);
+  const resolvedBase = path.resolve(env.localSitesDir);
+  if (!baseDir.startsWith(resolvedBase + path.sep) && baseDir !== resolvedBase) {
+    return null;
+  }
+
+  const target = path.resolve(baseDir, requested);
+  if (!target.startsWith(baseDir + path.sep) && target !== baseDir) {
+    return null;
+  }
+
+  try {
+    const stat = await fs.stat(target);
+    if (stat.isFile()) {
+      const buffer = await fs.readFile(target);
+      return { requested, buffer };
+    }
+  } catch {
+    // Fall through to SPA fallback
+  }
+
+  if (!path.posix.extname(requested)) {
+    const spaFile = path.resolve(baseDir, "index.html");
+    try {
+      const buffer = await fs.readFile(spaFile);
+      return { requested: "index.html", buffer };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function handleStaticSiteProxy(req, res) {
   const { slug } = req.params;
   const wildcard = req.params[0] || "";
 
-  if (!supabase) {
+  if (!supabase && !env.localSitesDir) {
     return res.status(503).send("Supabase Storage is not configured in apps/api/.env.");
   }
 
@@ -42,8 +89,20 @@ export async function handleStaticSiteProxy(req, res) {
     );
 
     const requested = sanitizeRelativePath(wildcard);
-    const objectPath = `${project.storage_path}/${requested}`;
 
+    // 1. Self-hosted local disk storage (shared Docker volume)
+    if (env.localSitesDir) {
+      const localAsset = await tryReadLocalSite(project.storage_path, requested);
+      if (localAsset) {
+        return sendAsset(res, localAsset.requested, localAsset.buffer);
+      }
+      if (!supabase) {
+        return res.status(404).send(`Asset not found: ${requested}`);
+      }
+    }
+
+    // 2. Supabase Storage fallback / primary when configured
+    const objectPath = `${project.storage_path}/${requested}`;
     let download = await supabase.storage.from(env.supabaseBucket).download(objectPath);
 
     // SPA fallback: if no extension and file missing, serve index.html
@@ -52,9 +111,7 @@ export async function handleStaticSiteProxy(req, res) {
       download = await supabase.storage.from(env.supabaseBucket).download(spaPath);
       if (!download.error) {
         const buffer = Buffer.from(await download.data.arrayBuffer());
-        res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.setHeader("Cache-Control", "no-cache");
-        return res.status(200).send(buffer);
+        return sendAsset(res, "index.html", buffer);
       }
     }
 
@@ -62,15 +119,8 @@ export async function handleStaticSiteProxy(req, res) {
       return res.status(404).send(`Asset not found: ${requested}`);
     }
 
-    const contentType = mime.lookup(requested) || "application/octet-stream";
     const buffer = Buffer.from(await download.data.arrayBuffer());
-    res.setHeader("Content-Type", contentType);
-    if (requested.includes("assets/")) {
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    } else {
-      res.setHeader("Cache-Control", "no-cache");
-    }
-    return res.status(200).send(buffer);
+    return sendAsset(res, requested, buffer);
   } catch (err) {
     console.error("[proxy] error:", err.message);
     return res.status(500).send("Internal error serving site.");

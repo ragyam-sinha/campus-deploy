@@ -40,7 +40,30 @@ export const env = {
     const raw = (process.env.RAG_SERVICE_URL || "http://localhost:8000").trim().replace(/\/+$/, "");
     return /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
   })(),
-  baseDomain: process.env.BASE_DOMAIN || ""
+  baseDomain: process.env.BASE_DOMAIN || "",
+  localSitesDir: process.env.LOCAL_SITES_DIR || "",
+  cookieSameSite: (() => {
+    const explicit = (process.env.COOKIE_SAME_SITE || "").trim().toLowerCase();
+    if (explicit === "lax" || explicit === "strict" || explicit === "none") return explicit;
+    if (process.env.NODE_ENV !== "production") return "lax";
+    try {
+      const feOrigin = new URL(process.env.FRONTEND_URL || "http://localhost:5173").origin;
+      const apiOrigin = new URL(
+        process.env.PUBLIC_API_URL || `http://localhost:${process.env.PORT || 4000}`
+      ).origin;
+      return feOrigin === apiOrigin ? "lax" : "none";
+    } catch {
+      return "lax";
+    }
+  })(),
+  cookieSecure: (() => {
+    if (process.env.COOKIE_SECURE === "false") return false;
+    if (process.env.COOKIE_SECURE === "true") return true;
+    return (
+      process.env.NODE_ENV === "production" &&
+      /^https:\/\//i.test(process.env.PUBLIC_API_URL || "")
+    );
+  })()
 };
 
 export function getConfigStatus() {
@@ -48,6 +71,7 @@ export function getConfigStatus() {
     database: Boolean(env.databaseUrl),
     supabaseRest: Boolean(env.supabaseUrl && env.supabasePublishableKey),
     supabaseStorage: Boolean(env.supabaseUrl && env.supabaseServiceKey),
+    localSitesStorage: Boolean(env.localSitesDir),
     githubOAuth: Boolean(env.githubClientId && env.githubClientSecret),
     googleOAuth: Boolean(env.googleClientId && env.googleClientSecret),
     githubBuilder: Boolean(env.githubBuilderRepo && env.githubBuilderPat),

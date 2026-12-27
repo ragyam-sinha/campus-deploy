@@ -19,8 +19,8 @@ export function signSessionToken(user) {
 export function setSessionCookie(res, token) {
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: env.isProd ? "none" : "lax",
-    secure: env.isProd,
+    sameSite: env.cookieSameSite,
+    secure: env.cookieSecure,
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: "/"
   });
@@ -29,8 +29,8 @@ export function setSessionCookie(res, token) {
 export function clearSessionCookie(res) {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: env.isProd ? "none" : "lax",
-    secure: env.isProd,
+    sameSite: env.cookieSameSite,
+    secure: env.cookieSecure,
     path: "/"
   });
 }

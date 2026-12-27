@@ -1,0 +1,150 @@
+# CampusDeploy AI — Single-Host Self-Hosted Stack ($0/month, no Vercel, no Render)
+#
+# Quick start on any Linux VPS (e.g. Oracle Cloud Always Free ARM VM):
+#   cp .env.selfhost.example .env.selfhost
+#   # fill in your secrets, BASE_DOMAIN, and DUCKDNS_TOKEN
+#   docker compose --env-file .env.selfhost up -d --build
+#
+# Optional KB seed into pgvector:
+#   docker compose --env-file .env.selfhost exec rag-service python scripts/ingest_kb.py
+
+name: campus-deploy
+
+services:
+  caddy:
+    build:
+      context: ./infra/caddy
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BASE_DOMAIN: ${BASE_DOMAIN:-localhost}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
+    volumes:
+      - ${CADDYFILE:-./infra/caddy/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - campus-net
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Empty = same-origin requests through Caddy (/api, /auth, /sites, /health)
+        VITE_API_URL: ""
+    restart: unless-stopped
+    networks:
+      - campus-net
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4000
+      FRONTEND_URL: ${FRONTEND_URL}
+      PUBLIC_API_URL: ${PUBLIC_API_URL}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DATABASE_URL: ${DATABASE_URL}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-deployments}
+      LOCAL_SITES_DIR: /data/sites
+      QUEUE_DRIVER: pg-boss
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_CALLBACK_URL: ${GITHUB_CALLBACK_URL}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+      # Leave GITHUB_BUILDER_* empty to build static sites directly on backend-worker
+      GITHUB_BUILDER_REPO: ${GITHUB_BUILDER_REPO:-}
+      GITHUB_BUILDER_PAT: ${GITHUB_BUILDER_PAT:-}
+      JWT_SECRET: ${JWT_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      INTERNAL_WEBHOOK_SECRET: ${INTERNAL_WEBHOOK_SECRET}
+      RAG_SERVICE_URL: http://rag-service:8000
+      BASE_DOMAIN: ${BASE_DOMAIN:-}
+    volumes:
+      - sites_data:/data/sites:ro
+    depends_on:
+      rag-service:
+        condition: service_healthy
+    networks:
+      - campus-net
+
+  rag-service:
+    build:
+      context: .
+      dockerfile: apps/rag-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_LLM_MODEL: ${GEMINI_LLM_MODEL:-gemini-2.5-flash}
+      GEMINI_EMBED_MODEL: ${GEMINI_EMBED_MODEL:-text-embedding-004}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      ALLOWED_ORIGINS: ${FRONTEND_URL}
+    networks:
+      - campus-net
+
+  backend-worker:
+    build:
+      context: .
+      dockerfile: apps/backend-worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      API_INTERNAL_URL: http://api:4000
+      PUBLIC_API_URL: ${PUBLIC_API_URL}
+      INTERNAL_WEBHOOK_SECRET: ${INTERNAL_WEBHOOK_SECRET}
+      BASE_DOMAIN: ${BASE_DOMAIN:-}
+      CADDY_ADMIN_URL: http://caddy:2019
+      DOCKER_SOCKET_PATH: /var/run/docker.sock
+      DOCKER_NETWORK: campus-net
+      LOCAL_SITES_DIR: /data/sites
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-deployments}
+      AUTO_SLEEP_MINUTES: ${AUTO_SLEEP_MINUTES:-15}
+      ALWAYS_ON_SLUGS: ${ALWAYS_ON_SLUGS:-campus-deploy,campus-deploy-api,campus-deploy-rag}
+      CONTAINER_MEMORY_LIMIT: ${CONTAINER_MEMORY_LIMIT:-536870912}
+      CONTAINER_CPUS: ${CONTAINER_CPUS:-0.5}
+      CONTAINER_PIDS_LIMIT: ${CONTAINER_PIDS_LIMIT:-64}
+      PORT_RANGE_START: 10000
+      PORT_RANGE_END: 11000
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sites_data:/data/sites
+    depends_on:
+      api:
+        condition: service_healthy
+      caddy:
+        condition: service_started
+    networks:
+      - campus-net
+
+volumes:
+  caddy_data:
+  caddy_config:
+  sites_data:
+
+networks:
+  campus-net:
+    name: campus-net
+    driver: bridge

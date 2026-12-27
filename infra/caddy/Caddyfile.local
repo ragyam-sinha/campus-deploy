@@ -1,0 +1,35 @@
+# Local zero-DNS reverse proxy for testing the full self-hosted stack on http://localhost
+{
+    admin 0.0.0.0:2019
+    auto_https off
+}
+
+:80 {
+    encode gzip
+
+    handle /api/deployments/*/logs/stream {
+        reverse_proxy api:4000 {
+            flush_interval -1
+        }
+    }
+
+    handle /api/* {
+        reverse_proxy api:4000
+    }
+
+    handle /auth/* {
+        reverse_proxy api:4000
+    }
+
+    handle /health {
+        reverse_proxy api:4000
+    }
+
+    handle /sites/* {
+        reverse_proxy api:4000
+    }
+
+    handle {
+        reverse_proxy web:80
+    }
+}
