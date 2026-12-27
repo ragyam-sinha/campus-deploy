@@ -8,12 +8,16 @@ dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WEB_DIST = path.resolve(__dirname, "../../../web/dist");
 
+const DEFAULT_PUBLIC_API_URL = (
+  process.env.RENDER_EXTERNAL_URL || `http://localhost:${process.env.PORT || 4000}`
+).replace(/\/+$/, "");
+
 export const env = {
   port: Number(process.env.PORT || 4000),
   nodeEnv: process.env.NODE_ENV || "development",
   isProd: process.env.NODE_ENV === "production",
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
-  publicApiUrl: process.env.PUBLIC_API_URL || `http://localhost:${process.env.PORT || 4000}`,
+  publicApiUrl: (process.env.PUBLIC_API_URL || DEFAULT_PUBLIC_API_URL).replace(/\/+$/, ""),
 
   databaseUrl: process.env.DATABASE_URL || "",
   supabaseUrl: process.env.SUPABASE_URL || "",
@@ -28,12 +32,12 @@ export const env = {
   githubClientSecret: process.env.GITHUB_CLIENT_SECRET || "",
   githubCallbackUrl:
     process.env.GITHUB_CALLBACK_URL ||
-    `http://localhost:${process.env.PORT || 4000}/auth/github/callback`,
+    `${(process.env.PUBLIC_API_URL || DEFAULT_PUBLIC_API_URL).replace(/\/+$/, "")}/auth/github/callback`,
   googleClientId: process.env.GOOGLE_CLIENT_ID || "",
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
   googleCallbackUrl:
     process.env.GOOGLE_CALLBACK_URL ||
-    `http://localhost:${process.env.PORT || 4000}/auth/google/callback`,
+    `${(process.env.PUBLIC_API_URL || DEFAULT_PUBLIC_API_URL).replace(/\/+$/, "")}/auth/google/callback`,
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || "",
   githubBuilderRepo: process.env.GITHUB_BUILDER_REPO || "",
   githubBuilderPat: process.env.GITHUB_BUILDER_PAT || "",
