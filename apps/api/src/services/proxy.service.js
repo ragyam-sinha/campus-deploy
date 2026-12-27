@@ -60,6 +60,11 @@ export async function handleStaticSiteProxy(req, res) {
   const { slug } = req.params;
   const wildcard = req.params[0] || "";
 
+  // Ensure trailing slash on site root so relative asset/router paths resolve cleanly
+  if (req.path === `/sites/${slug}`) {
+    return res.redirect(301, `/sites/${slug}/`);
+  }
+
   if (!supabase && !env.localSitesDir) {
     return res.status(503).send("Supabase Storage is not configured in apps/api/.env.");
   }

@@ -8,9 +8,16 @@ When deploying a Vite SPA under a subpath like `/sites/my-app/`, absolute asset 
 Vite only exposes environment variables that start with `VITE_` to client-side JavaScript (`import.meta.env.VITE_API_URL`). Variables named `REACT_APP_*` or `API_URL` are `undefined` at runtime.
 **Fix:** Rename frontend env keys to start with `VITE_` and re-trigger a build. Never store private database keys or secrets in `VITE_*` variables because they are bundled into public browser JS.
 
-## React Router 404 on Page Refresh
-Direct navigation or refreshing `/dashboard` on a static host fails if the server looks for a physical file.
-**Fix:** CampusDeploy AI's static proxy falls back to `index.html` for extension-less routes. Ensure React Router uses `basename={import.meta.env.BASE_URL}` when hosted on a subpath.
+## React Router / TanStack Router "Not Found" on Subpath (`/sites/{slug}/`)
+Direct navigation or refreshing `/dashboard` on a static host fails — or renders a router "Not Found" page — when the client router doesn't know it is served under `/sites/{slug}/`.
+**Fix:** CampusDeploy AI's static proxy falls back to `index.html` for extension-less routes. Configure your client router to read Vite's `BASE_URL`:
+```tsx
+// React Router
+<BrowserRouter basename={import.meta.env.BASE_URL}>
+
+// TanStack Router
+const router = createRouter({ routeTree, basepath: import.meta.env.BASE_URL })
+```
 
 ## Case-Sensitive Import Failures on Linux CI
 Windows and macOS filesystems are case-insensitive, so `import Button from './button'` works locally but fails on Linux (`Could not resolve "./button"`).
